@@ -808,14 +808,18 @@ function setIcons() {
   document.getElementById("startImg").src = SPRITE_DATA.happy3;
   document.getElementById("winImg").src = SPRITE_DATA.happy4;
 }
-document.getElementById("play").onclick = async () => {
-  audioInit();
-  await enableGyro();
-  try { if (document.documentElement.requestFullscreen && matchMedia("(pointer:coarse)").matches) await document.documentElement.requestFullscreen(); } catch (_) {}
-  try { await screen.orientation.lock("portrait"); } catch (_) {}
+document.getElementById("play").onclick = () => {
+  // el juego arranca de inmediato; giroscopio y pantalla completa se piden sin bloquear
+  try { audioInit(); } catch (_) {}
   document.getElementById("start").classList.add("hidden");
   resetLevel(); running = true;
-  setTimeout(() => { if (gyro.ok) { gyro.base = gyro.gamma; } }, 400);
+  enableGyro();
+  try {
+    const el = document.documentElement;
+    if (el.requestFullscreen && matchMedia("(pointer:coarse)").matches)
+      el.requestFullscreen().then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock("portrait").catch(() => {})).catch(() => {});
+  } catch (_) {}
+  setTimeout(() => { if (gyro.ok) { gyro.base = gyro.gamma; } }, 500);
   setTimeout(fit, 300);
   toast("◀ ▶ moverse · 4 saltar · 2 excavar");
 };

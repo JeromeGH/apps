@@ -79,7 +79,8 @@
 
 <!-- Intento 1: cargar names.js (modo file://) -->
 <script>window.NAMES_RAW = null;</script>
-<script src="names.js" onerror="/* ignorar si no existe */"></script>
+<script>/* ?v=hora evita que el navegador use una lista de nombres antigua guardada en caché */
+document.write('<script src="names.js?v=' + Date.now() + '"><\/script>');</script>
 
 <script>
 (function() {

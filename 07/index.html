@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Visualizador estilo Winamp</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:Segoe UI,system-ui,sans-serif;color:#cfe}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #ui{position:fixed;top:0;left:0;right:0;padding:14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;
+      background:linear-gradient(#000c,#0000);transition:opacity .6s}
+  .hide{opacity:0!important;pointer-events:none!important}
+  button,select{background:#0a1a1a;color:#8ff;border:1px solid #2a6;padding:8px 12px;border-radius:4px;cursor:pointer;font-size:14px}
+  button:hover,select:hover{background:#133;border-color:#6fa}
+  button.on{background:#2a6;color:#001}
+  select{min-width:270px}
+  #name{margin-left:auto;font-size:14px;letter-spacing:2px;text-transform:uppercase;color:#6fa}
+  #help{position:fixed;bottom:12px;left:14px;font-size:12px;opacity:.6;transition:opacity .6s}
+  #msg{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;
+       font-size:18px;color:#8fc;text-shadow:0 0 12px #0f8;padding:30px}
+  #player{position:fixed;bottom:8px;right:8px;display:none;opacity:.7;transition:opacity .6s}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="msg">Pulsa «Audio del sistema», elige «Pantalla completa» y marca<br>«Compartir audio del sistema».<br><small>(Mientras tanto, demo animada)</small></div>
+<div id="ui">
+  <button id="bSys">🔊 Audio del sistema</button>
+  <button id="bMic">🎤 Micrófono</button>
+  <button id="bFile">📁 Archivo…</button>
+  <select id="sel" title="Modo de visualización"></select>
+  <button id="bAuto" class="on">Auto-cambio</button>
+  <button id="bFs">⛶ Pantalla completa</button>
+  <span id="name"></span>
+  <input type="file" id="file" accept="audio/*" hidden>
+</div>
+<div id="help">1-9 y 0: modos · ←/→: cambiar · A: auto · F: pantalla completa</div>
+<audio id="player" controls></audio>
+
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('c'),g=cv.getContext('2d');
+let W,H,DPR;
+function resize(){DPR=devicePixelRatio||1;W=cv.width=innerWidth*DPR;H=cv.height=innerHeight*DPR;g.fillStyle='#000';g.fillRect(0,0,W,H)}
+addEventListener('resize',resize);resize();
+
+// ---------- Audio ----------
+let actx,analyser,src,live=false,keep,srcName='Demo';
+const freq=new Uint8Array(1024),wave=new Uint8Array(2048);
+function setup(){
+  if(actx)return;
+  actx=new (window.AudioContext||window.webkitAudioContext)();
+  analyser=actx.createAnalyser();analyser.fftSize=2048;analyser.smoothingTimeConstant=.8;
+}
+function connect(node,toSpeakers,name){
+  setup();actx.resume();
+  try{src&&src.disconnect()}catch(e){}
+  try{analyser.disconnect()}catch(e){}
+  src=node;src.connect(analyser);
+  if(toSpeakers)analyser.connect(actx.destination);
+  live=true;srcName=name;label();$('msg').style.display='none';
+}
+const stopStreams=()=>{if(keep){keep.getTracks().forEach(t=>t.stop());keep=null}};
+
+$('bSys').onclick=async()=>{
+  try{
+    setup();stopStreams();
+    const s=await navigator.mediaDevices.getDisplayMedia({video:true,
+      audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    if(!s.getAudioTracks().length){
+      s.getTracks().forEach(t=>t.stop());
+      alert('No se recibió audio. Elige «Pantalla completa» (o una pestaña) y activa «Compartir audio del sistema». Funciona en Chrome o Edge.');
+      return;
+    }
+    keep=s;
+    s.getVideoTracks().forEach(t=>t.onended=()=>{live=false;srcName='Demo';label();$('msg').style.display='flex'});
+    connect(actx.createMediaStreamSource(new MediaStream(s.getAudioTracks())),false,'Audio del sistema');
+  }catch(e){console.log(e)}
+};
+$('bMic').onclick=async()=>{
+  try{
+    setup();stopStreams();
+    const s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    keep=s;connect(actx.createMediaStreamSource(s),false,'Micrófono');
+  }catch(e){alert('No se pudo acceder al micrófono.')}
+};
+$('bFile').onclick=()=>$('file').click();
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  setup();stopStreams();
+  const p=$('player');p.src=URL.createObjectURL(f);p.style.display='block';p.play();
+  if(!p._node)p._node=actx.createMediaElementSource(p);
+  connect(p._node,true,f.name.replace(/\.[^.]+$/,''));
+};
+
+// ---------- Análisis ----------
+let bass=0,mid=0,high=0,level=0,bassAvg=0,lastBeat=0,beats=0,hue=0,flash=0,t=0,frameN=0;
+function analyse(now){
+  if(live){analyser.getByteFrequencyData(freq);analyser.getByteTimeDomainData(wave)}
+  else{
+    for(let i=0;i<1024;i++){
+      const b=Math.max(0,Math.sin(now*.003+i*.05)*.5+.5)*Math.max(0,1-i/300)*(.6+.4*Math.sin(now*.006));
+      freq[i]=Math.min(255,b*230+Math.random()*10);
+    }
+    for(let i=0;i<2048;i++)wave[i]=128+Math.sin(i*.03+now*.004)*60*Math.sin(now*.001)+Math.sin(i*.11)*20;
+  }
+  const av=(a,b)=>{let s=0;for(let i=a;i<b;i++)s+=freq[i];return s/(b-a)/255};
+  bass=av(0,8);mid=av(8,100);high=av(100,400);level=(bass+mid+high)/3;
+  bassAvg=bassAvg*.95+bass*.05;
+  if(bass>bassAvg*1.25&&bass>.45&&now-lastBeat>260){
+    lastBeat=now;beats++;flash=1;hue+=25;burst(14+(bass*30|0));
+    if(auto&&beats%32==0)next();
+  }
+  hue+=.15+level*1.2;
+}
+
+// ---------- Utilidades ----------
+const bin=(i,n)=>freq[Math.min(1023,(Math.pow(i/n,2)*420|0)+1)]/255;
+const col=(o,l=55,a=1)=>`hsla(${(hue+o)%360},100%,${l}%,${a})`;
+const wv=i=>(wave[Math.min(2047,i|0)]-128)/128;
+let peaks=[],parts=[];
+function burst(n){
+  for(let i=0;i<n;i++){const a=Math.random()*6.283,s=(2+Math.random()*7)*DPR;
+    parts.push({x:W/2,y:H/2,vx:Math.cos(a)*s,vy:Math.sin(a)*s,l:1,o:Math.random()*120})}
+  if(parts.length>600)parts.splice(0,parts.length-600);
+}
+// bucle de retroalimentación (estilo Geiss / MilkDrop): copia el cuadro anterior transformado
+function feedback(zoom,rot,alpha,dx=0,dy=0){
+  g.save();g.translate(W/2,H/2);g.rotate(rot);g.scale(zoom,zoom);g.globalAlpha=alpha;
+  g.drawImage(cv,-W/2+dx,-H/2+dy);g.restore();
+  g.fillStyle='rgba(0,0,0,.025)';g.fillRect(0,0,W,H);
+}
+
+// ---------- Datos de efectos 3D ----------
+const SP=[];for(let i=0;i<520;i++){const y=1-2*(i+.5)/520,r=Math.sqrt(1-y*y),th=i*2.39996;SP.push([Math.cos(th)*r,y,Math.sin(th)*r])}
+const STARS=[];for(let i=0;i<350;i++)STARS.push({x:Math.random()*2-1,y:Math.random()*2-1,z:Math.random()});
+const HIST=[];
+// plasma (baja resolución, escalado)
+const PW=96,PH=54,pc=document.createElement('canvas');pc.width=PW;pc.height=PH;
+const pg=pc.getContext('2d'),pimg=pg.createImageData(PW,PH);let pt=0;
+const hsl=(n,h)=>{const k=(n+h/30)%12;return(.5-.5*Math.max(-1,Math.min(k-3,9-k,1)))*255};
+
+// ---------- Los 10 modos ----------
+const effects=[
+ {name:'Analizador clásico (Winamp)',fade:.55,draw(){
+  const n=48,bw=W/n,seg=9*DPR,max=H*.85;
+  for(let i=0;i<n;i++){
+    const v=bin(i,n);peaks[i]=Math.max(v,(peaks[i]||0)-.008);
+    const ns=Math.floor(v*max/seg);
+    for(let s=0;s<ns;s++){
+      g.fillStyle=`hsl(${120-(s*seg/max)*125},100%,50%)`;
+      g.fillRect(i*bw+2,H-(s+1)*seg,bw-4,seg-2);
+    }
+    g.fillStyle='#dfe';g.fillRect(i*bw+2,H-Math.floor(peaks[i]*max/seg+1)*seg,bw-4,seg-2);
+  }}},
+ {name:'Osciloscopio (Nullsoft Scope)',fade:.12,draw(){
+  g.lineWidth=(2+bass*6)*DPR;g.shadowBlur=18*DPR;
+  for(let p=0;p<3;p++){
+    g.strokeStyle=g.shadowColor=col(p*70,60);g.beginPath();
+    for(let i=0;i<1024;i++){
+      const x=i/1023*W,y=H/2+wv(i*2)*H*.35*(1+p*.3)*(1+level)+Math.sin(i*.02+t*2+p)*H*.02*p;
+      i?g.lineTo(x,y):g.moveTo(x,y);
+    }
+    g.stroke();
+  }
+  g.shadowBlur=0;
+ }},
+ {name:'Geiss (remolino de ondas)',fade:0,draw(){
+  feedback(1.01+bass*.02,.006*Math.sin(t*.4)+.004*mid,.96,Math.sin(t)*2,Math.cos(t*.8)*2);
+  g.globalCompositeOperation='lighter';g.lineWidth=3*DPR;
+  for(let p=0;p<2;p++){
+    g.strokeStyle=col(p*120,50,.9);g.beginPath();
+    for(let i=0;i<512;i++){const x=i/511*W,y=H/2+(p?-1:1)*wv(i*4)*H*.3*(1+level*1.5)+(p?-1:1)*H*.12;i?g.lineTo(x,y):g.moveTo(x,y)}
+    g.stroke();
+  }
+  g.globalCompositeOperation='source-over';
+ }},
+ {name:'MilkDrop (espiral caleidoscópica)',fade:0,draw(){
+  feedback(1.02+bass*.03,(.008+mid*.02)*(beats%2?1:-1),.955);
+  g.globalCompositeOperation='lighter';g.lineWidth=2.5*DPR;
+  const r0=Math.min(W,H)*(.1+bass*.06);
+  for(let k=0;k<3;k++){
+    g.save();g.translate(W/2,H/2);g.rotate(k*2.094+t*.5);g.strokeStyle=col(k*60,55,.95);g.beginPath();
+    for(let i=0;i<=256;i++){const a=i/256*6.283,r=r0+wv(i*6)*Math.min(W,H)*.12*(1+level);
+      const x=Math.cos(a)*r,y=Math.sin(a)*r;i?g.lineTo(x,y):g.moveTo(x,y)}
+    g.stroke();g.restore();
+  }
+  g.globalCompositeOperation='source-over';
+ }},
+ {name:'AVS Superscope (puntos rotantes)',fade:.16,draw(){
+  const n=300,m=Math.min(W,H),cx=W/2,cy=H/2;
+  g.lineWidth=2*DPR;g.beginPath();
+  for(let i=0;i<n;i++){
+    const v=wv(i*6),a=i/n*6.283*3+t*.6,r=m*(.12+.25*i/n)*(1+v*.9+bass*.3);
+    const x=cx+Math.cos(a)*r*1.4,y=cy+Math.sin(a)*r;i?g.lineTo(x,y):g.moveTo(x,y);
+  }
+  g.strokeStyle=col(0,60);g.stroke();
+  g.fillStyle=col(150,70);
+  for(let i=0;i<n;i+=3){const v=wv(i*6),a=i/n*6.283*3-t*.6,r=m*(.1+.3*i/n)*(1+v*.6);
+    g.fillRect(cx+Math.cos(a)*r*1.4-2,cy+Math.sin(a)*r-2,4*DPR,4*DPR)}
+ }},
+ {name:'AVS Starfield (campo de estrellas)',fade:.3,draw(){
+  const sp=.006+bass*.04+level*.01,m=Math.max(W,H)*.35;
+  g.lineCap='round';
+  for(const s of STARS){
+    const pz=s.z+sp;s.z-=sp;
+    if(s.z<=.02){s.x=Math.random()*2-1;s.y=Math.random()*2-1;s.z=1;continue}
+    const x=W/2+s.x/s.z*m*.4,y=H/2+s.y/s.z*m*.4,px=W/2+s.x/pz*m*.4,py=H/2+s.y/pz*m*.4;
+    g.strokeStyle=col(s.z*120,70,1-s.z*.6);g.lineWidth=(1+(1-s.z)*3)*DPR;
+    g.beginPath();g.moveTo(px,py);g.lineTo(x,y);g.stroke();
+  }}},
+ {name:'Tripex (esfera 3D)',fade:.22,draw(){
+  const m=Math.min(W,H),ax=t*.5,ay=t*.35,ca=Math.cos(ax),sa=Math.sin(ax),cb=Math.cos(ay),sb=Math.sin(ay);
+  g.globalCompositeOperation='lighter';
+  for(let i=0;i<SP.length;i++){
+    const [x,y,z]=SP[i],v=bin(Math.floor((y+1)/2*47),48),R=m*.27*(1+v*.8+bass*.25);
+    const x1=x*cb+z*sb,z1=-x*sb+z*cb,y1=y*ca-z1*sa,z2=y*sa+z1*ca,p=2.6/(3.4-z2);
+    g.fillStyle=col(y*60+z2*40,55,.4+(z2+1)*.3);
+    const s=(1.5+(z2+1)*2.2+v*3)*DPR;g.fillRect(W/2+x1*R*p-s/2,H/2+y1*R*p-s/2,s,s);
+  }
+  g.globalCompositeOperation='source-over';
+ }},
+ {name:'AVS Dot Plane (plano de puntos)',fade:.35,draw(){
+  const C=36,R=22;
+  if(frameN%2==0){const row=[];for(let c=0;c<C;c++)row.push(bin(Math.abs(c-C/2)*2,C));HIST.unshift(row);if(HIST.length>R)HIST.pop()}
+  for(let r=HIST.length-1;r>=0;r--){
+    const z=r/R,s=1/(1+z*1.8),y0=H*.88-z*H*.45;
+    g.strokeStyle=col(r*9,55,1-z*.7);g.lineWidth=(1+(1-z)*2)*DPR;g.beginPath();
+    for(let c=0;c<C;c++){
+      const x=W/2+(c-C/2)/(C/2)*W*.55*s,y=y0-HIST[r][c]*H*.35*s;c?g.lineTo(x,y):g.moveTo(x,y);
+    }
+    g.stroke();
+  }}},
+ {name:'Plasma (clásico demoscene)',fade:0,draw(){
+  pt+=.02+level*.15;
+  const pal=[];for(let i=0;i<256;i++){const h=(hue+i*1.4)%360;pal.push([hsl(0,h),hsl(8,h),hsl(4,h)])}
+  const d=pimg.data,fx=.12*(1+bass),cx=PW/2+20*Math.sin(pt),cy=PH/2;
+  for(let y=0,k=0;y<PH;y++)for(let x=0;x<PW;x++,k+=4){
+    const v=Math.sin(x*fx+pt)+Math.sin(y*.15+pt*1.3)+Math.sin((x+y)*.08+pt*.7)+Math.sin(Math.hypot(x-cx,y-cy)*.18-pt*2);
+    const c=pal[((v*32+128+mid*60)|0)&255];d[k]=c[0];d[k+1]=c[1];d[k+2]=c[2];d[k+3]=255;
+  }
+  pg.putImageData(pimg,0,0);g.imageSmoothingEnabled=true;g.drawImage(pc,0,0,W,H);
+ }},
+ {name:'Sonique (espectro radial)',fade:.18,draw(){
+  const cx=W/2,cy=H/2,m=Math.min(W,H),r=m*.18*(1+bass*.5),n=120;
+  g.save();g.translate(cx,cy);g.rotate(t*.3);g.lineWidth=3*DPR;g.lineCap='round';
+  for(let i=0;i<n*2;i++){
+    const k=i<n?i:2*n-1-i,v=bin(k,n),a=i/(2*n)*6.283,l=v*m*.32;
+    g.strokeStyle=col(k*3,50+v*20);g.beginPath();
+    g.moveTo(Math.cos(a)*r,Math.sin(a)*r);g.lineTo(Math.cos(a)*(r+l+4),Math.sin(a)*(r+l+4));g.stroke();
+  }
+  g.restore();
+  g.strokeStyle=col(180,70);g.lineWidth=2*DPR;g.beginPath();g.arc(cx,cy,r*.9,0,6.283);g.stroke();
+  if(Math.random()<mid)burst(1);
+  g.fillStyle=col(60,70,.8);
+  for(let i=parts.length-1;i>=0;i--){const p=parts[i];p.x+=p.vx;p.y+=p.vy;p.l-=.02;
+    if(p.l<=0){parts.splice(i,1);continue}g.fillRect(p.x,p.y,3*DPR,3*DPR)}
+ }}
+];
+
+// ---------- Selección ----------
+const sel=$('sel');
+effects.forEach((e,i)=>{const o=document.createElement('option');o.value=i;o.textContent=`${(i+1)%10}  ·  ${e.name}`;sel.appendChild(o)});
+let cur=0,auto=true,lastSwitch=0;
+function label(){$('name').textContent=`${srcName} — ${effects[cur].name}`}
+function show(i){
+  cur=(i+effects.length)%effects.length;sel.value=cur;flash=.8;lastSwitch=performance.now();
+  parts.length=0;g.globalAlpha=1;g.globalCompositeOperation='source-over';label();
+}
+const next=()=>show(cur+1);
+sel.onchange=()=>{show(+sel.value);sel.blur()};
+
+// ---------- Bucle ----------
+function frame(now){
+  requestAnimationFrame(frame);
+  t=now/1000;frameN++;analyse(now);
+  if(auto&&now-lastSwitch>25000)next();
+  const e=effects[cur];
+  if(e.fade){g.fillStyle=`rgba(0,0,0,${e.fade})`;g.fillRect(0,0,W,H)}
+  e.draw();
+  if(flash>0){g.fillStyle=`rgba(255,255,255,${flash*.12})`;g.fillRect(0,0,W,H);flash-=.06}
+}
+show(0);requestAnimationFrame(frame);
+
+// ---------- Controles ----------
+$('bAuto').onclick=()=>{auto=!auto;$('bAuto').classList.toggle('on',auto)};
+const fs=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
+$('bFs').onclick=fs;
+addEventListener('keydown',e=>{
+  if(e.key>='0'&&e.key<='9')show(e.key==='0'?9:+e.key-1);
+  else if(e.key=='ArrowRight')next();
+  else if(e.key=='ArrowLeft')show(cur-1);
+  else if(e.key=='a'||e.key=='A')$('bAuto').click();
+  else if(e.key=='f'||e.key=='F')fs();
+});
+
+// Ocultar controles y cursor tras 3 s sin mover el mouse
+let hideT;const hideEls=[$('ui'),$('help'),$('player')];
+function wake(){
+  hideEls.forEach(el=>el.classList.remove('hide'));document.body.style.cursor='';
+  clearTimeout(hideT);hideT=setTimeout(function tick(){
+    if(document.activeElement===sel){hideT=setTimeout(tick,3000);return}
+    hideEls.forEach(el=>el.classList.add('hide'));document.body.style.cursor='none';
+  },3000);
+}
+['mousemove','mousedown','keydown','touchstart'].forEach(ev=>addEventListener(ev,wake));
+document.addEventListener('fullscreenchange',()=>{wake();resize()});
+wake();
+</script>
+</body>
+</html>

@@ -8,4 +8,5 @@ window.NAMES_RAW = `01	Calco App
 04	Perrita Aventurera
 05	Carrera de Mascotas
 06	Respira 4-7-8
+07	Visualizador
 `;

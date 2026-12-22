@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Respiración 4-7-8</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+:root{--bg:#e9f0ee;--ink:#1c3a3a;--soft:#5d7f7c;--inh:#3f8f8a;--hold:#c9a24a;--exh:#6b7fb5;--card:#f7faf9;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1d1e;--ink:#e3efed;--soft:#8fb0ac;--card:#172a2b}}
+:root[data-theme="dark"]{--bg:#0f1d1e;--ink:#e3efed;--soft:#8fb0ac;--card:#172a2b}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:Georgia,"Iowan Old Style",serif;display:flex;align-items:center;justify-content:center}
+main{width:100%;max-width:420px;padding:24px;text-align:center}
+h1{font-weight:400;font-size:1.6rem;margin:0 0 6px}
+p.sub{color:var(--soft);margin:0 0 28px;line-height:1.5}
+.menu button.n{font:inherit;font-size:1.3rem;width:64px;height:64px;border-radius:50%;border:2px solid var(--soft);background:transparent;color:var(--ink);margin:6px;cursor:pointer}
+.menu button.n:hover,.menu button.n:focus-visible{border-color:var(--inh);background:var(--card);outline:none}
+.menu label{display:block;color:var(--soft);margin-top:18px}
+.menu input{font:inherit;width:80px;padding:8px;border-radius:8px;border:1px solid var(--soft);background:var(--card);color:var(--ink);text-align:center;margin:8px 6px 0}
+.go{font:inherit;padding:10px 22px;border-radius:999px;border:0;background:var(--inh);color:#fff;cursor:pointer;margin-top:8px}
+.stage{display:none}
+.orb-wrap{position:relative;width:280px;height:280px;margin:0 auto 20px;display:flex;align-items:center;justify-content:center}
+.ring{position:absolute;inset:0;border-radius:50%;border:1px dashed var(--soft);opacity:.5}
+.orb{width:120px;height:120px;border-radius:50%;background:var(--inh);display:flex;align-items:center;justify-content:center;color:#fff;font-size:2.4rem;transition:transform 4s linear,background .6s;transform:scale(1)}
+.phase{font-size:1.5rem;min-height:2rem}
+.meta{color:var(--soft);margin:6px 0 22px}
+.ghost{font:inherit;background:none;border:1px solid var(--soft);color:var(--ink);padding:8px 18px;border-radius:999px;cursor:pointer}
+.done{display:none}
+@media (prefers-reduced-motion:reduce){.orb{transition:background .6s}}
+</style>
+</head>
+<body>
+<main>
+  <section class="menu" id="menu">
+    <h1>Respiración 4-7-8</h1>
+    <p class="sub">Inspira 4 segundos, mantén 7, suelta el aire 8.<br>¿Cuántos ciclos quieres hacer?</p>
+    <div>
+      <button class="n" data-n="2">2</button><button class="n" data-n="4">4</button><button class="n" data-n="6">6</button><button class="n" data-n="8">8</button>
+    </div>
+    <label for="custom">u otra cantidad</label>
+    <input id="custom" type="number" min="1" max="30" value="4">
+    <button class="go" id="goCustom">Comenzar</button>
+  </section>
+
+  <section class="stage" id="stage">
+    <div class="orb-wrap"><div class="ring"></div><div class="orb" id="orb"><span id="count"></span></div></div>
+    <div class="phase" id="phase" aria-live="polite"></div>
+    <div class="meta" id="meta"></div>
+    <button class="ghost" id="stop">Detener</button>
+  </section>
+
+  <section class="done" id="done">
+    <h1>Listo</h1>
+    <p class="sub">Completaste todos los ciclos. Respira con normalidad un momento.</p>
+    <button class="go" id="again">Volver al inicio</button>
+  </section>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const PHASES=[
+  {name:'Inspira',secs:4,color:'--inh',scale:2.1,freq:392},
+  {name:'Mantén',secs:7,color:'--hold',scale:2.1,freq:523},
+  {name:'Suelta el aire',secs:8,color:'--exh',scale:1,freq:294}
+];
+let ctx=null,timer=null,running=false;
+
+function ensureAudio(){
+  if(!ctx){try{ctx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}
+  if(ctx&&ctx.state==='suspended')ctx.resume();
+}
+function tone(freq,type,dur,vol){
+  if(!ctx)return;
+  const t=ctx.currentTime,o=ctx.createOscillator(),g=ctx.createGain();
+  o.type=type;o.frequency.value=freq;
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.exponentialRampToValueAtTime(vol,t+0.05);
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g).connect(ctx.destination);
+  o.start(t);o.stop(t+dur+0.05);
+}
+// Sonidos diferenciados: inspirar (tono ascendente), mantener (doble toque agudo), soltar (tono grave descendente)
+function sound(i){
+  if(i===0){tone(330,'sine',0.5,0.12);setTimeout(()=>tone(440,'sine',0.5,0.12),180)}
+  else if(i===1){tone(660,'triangle',0.18,0.1);setTimeout(()=>tone(660,'triangle',0.18,0.1),220)}
+  else{tone(440,'sine',0.6,0.12);setTimeout(()=>tone(262,'sine',0.8,0.12),220)}
+}
+function show(id){['menu','stage','done'].forEach(s=>$(s).style.display=(s===id?'block':'none'))}
+
+function start(total){
+  total=Math.max(1,Math.min(30,parseInt(total)||4));
+  ensureAudio();running=true;show('stage');
+  let cycle=1,p=0;
+  const orb=$('orb');
+  function runPhase(){
+    if(!running)return;
+    const ph=PHASES[p];
+    $('phase').textContent=ph.name;
+    $('meta').textContent='Ciclo '+cycle+' de '+total;
+    orb.style.background=getComputedStyle(document.documentElement).getPropertyValue(ph.color);
+    orb.style.transition='transform '+(p===1?0:ph.secs)+'s linear, background .6s';
+    orb.style.transform='scale('+ph.scale+')';
+    sound(p);
+    let left=ph.secs;$('count').textContent=left;
+    timer=setInterval(()=>{
+      left--;
+      if(left>0){$('count').textContent=left;return}
+      clearInterval(timer);
+      p++;
+      if(p===3){p=0;cycle++;if(cycle>total){finish();return}}
+      runPhase();
+    },1000);
+  }
+  orb.style.transition='none';orb.style.transform='scale(1)';
+  void orb.offsetWidth;
+  runPhase();
+}
+function finish(){
+  running=false;clearInterval(timer);
+  tone(392,'sine',0.7,0.1);setTimeout(()=>tone(523,'sine',0.9,0.1),250);
+  show('done');
+}
+function stop(){running=false;clearInterval(timer);show('menu')}
+
+document.querySelectorAll('.n').forEach(b=>b.onclick=()=>start(b.dataset.n));
+$('goCustom').onclick=()=>start($('custom').value);
+$('stop').onclick=stop;
+$('again').onclick=()=>show('menu');
+show('menu');
+</script>
+</body>
+</html>
